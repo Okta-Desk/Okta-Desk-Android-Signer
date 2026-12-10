@@ -16,12 +16,87 @@ sys.path.insert(0, str(ROOT / "tools"))
 import mobile  # noqa: E402 -- local signer tools
 
 
+def check_device(a, checkout, signed, work, server_cert, server_key):
+    from mobile_fixture import make_server
+
+    runs = []
+    failed = []
+    adb = [a.adb, "-P", str(a.port), "-s", a.serial]
+    if a.trials > 1:
+        # Never clear an existing installation. Repetitions are only allowed
+        # on the throwaway KVM CI image created specifically by android15.sh.
+        mobile.require(
+            os.environ.get("GITHUB_ACTIONS") == "true"
+            and a.serial == "emulator-5554"
+            and mobile.quiet(*adb, "emu", "avd", "name").decode().splitlines()[0]
+            == "OktaClean",
+            "Repeated installations require the dedicated empty CI emulator",
+        )
+        initial = set(
+            mobile.quiet(*adb, "shell", "pm", "list", "packages").decode().splitlines()
+        )
+        mobile.require(
+            all(
+                "package:" + q not in initial
+                for q in ("ru.oktabrew.desk", "ru.oktabrew.desk.mobile")
+            ),
+            "Unexpected existing package",
+        )
+    for trial in range(1, a.trials + 1):
+        receipts = work / f"receipts-{trial}.jsonl"
+        with make_server(server_cert, server_key, receipts, 0) as fixture:
+            thread = threading.Thread(target=fixture.serve_forever, daemon=True)
+            thread.start()
+            try:
+                response = mobile.quiet(
+                    sys.executable,
+                    checkout / "tests/android/mobile_upgrade.py",
+                    "--adb",
+                    a.adb,
+                    "--port",
+                    str(a.port),
+                    "--serial",
+                    a.serial,
+                    "--webview-timeout",
+                    "210",
+                    "--fixture-port",
+                    str(fixture.server_port),
+                    "--official",
+                    checkout / "android/artifacts/Okta-Desk-1.8.0.apk",
+                    "--first",
+                    signed[0],
+                    "--next",
+                    signed[1],
+                    "--receipts",
+                    receipts,
+                )
+                runs.append(json.loads(response))
+            except subprocess.CalledProcessError:
+                failed.append(trial)
+            finally:
+                fixture.shutdown()
+                thread.join()
+        # The isolated server accepts only these numeric/Boolean fields.
+        proofs = [json.loads(line) for line in receipts.read_text().splitlines()]
+        print(
+            "OKTA_STORAGE_PROOFS",
+            json.dumps({"trial": trial, "records": proofs}),
+            flush=True,
+        )
+        if trial < a.trials:
+            for package in ("ru.oktabrew.desk.mobile", "ru.oktabrew.desk"):
+                mobile.quiet(*adb, "uninstall", package)
+    mobile.require(not failed, f"Android WebView retention failed on trials {failed}")
+    return runs
+
+
 def run():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("checkout", type=Path)
     p.add_argument("--serial")
     p.add_argument("--adb", default="adb")
     p.add_argument("--port", type=int, default=5037)
+    p.add_argument("--trials", type=int, choices=range(1, 6), default=1)
     a = p.parse_args()
     checkout = a.checkout.resolve()
     rev = "f4e3872c73c259c6328f5ce3858255ae43afb263"
@@ -239,39 +314,9 @@ def run():
             "negativeCases": cases,
         }
         if a.serial:
-            from mobile_fixture import make_server
-
-            receipts = work / "receipts.jsonl"
-            with make_server(server_cert, server_key, receipts, 0) as fixture:
-                thread = threading.Thread(target=fixture.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    response = mobile.quiet(
-                        sys.executable,
-                        checkout / "tests/android/mobile_upgrade.py",
-                        "--adb",
-                        a.adb,
-                        "--port",
-                        str(a.port),
-                        "--serial",
-                        a.serial,
-                        "--webview-timeout",
-                        "210",
-                        "--fixture-port",
-                        str(fixture.server_port),
-                        "--official",
-                        checkout / "android/artifacts/Okta-Desk-1.8.0.apk",
-                        "--first",
-                        signed[0],
-                        "--next",
-                        signed[1],
-                        "--receipts",
-                        receipts,
-                    )
-                    report["device"] = json.loads(response)
-                finally:
-                    fixture.shutdown()
-                    thread.join()
+            rounds = check_device(a, checkout, signed, work, server_cert, server_key)
+            report["device"] = rounds[0]
+            report["deviceTrials"] = len(rounds)
         print(
             "OKTA_CLOSED_REHEARSAL", json.dumps(report, ensure_ascii=True), flush=True
         )
