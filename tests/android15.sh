@@ -33,7 +33,8 @@ if "${device[@]}" shell pm list packages com.android.chrome | tr -d '\r' | grep 
   "${device[@]}" shell pm list packages -d com.android.chrome | tr -d '\r' | grep -Fx 'package:com.android.chrome'
 fi
 "${device[@]}" shell dumpsys webviewupdate | sed -n '/Current WebView package/p'
-if python3 "$signer_root/tests/rehearse.py" "$app" --serial emulator-5554 --adb "$adb" --trials 5; then
+source_sha=${OKTA_REHEARSAL_SOURCE_SHA:-f4e3872c73c259c6328f5ce3858255ae43afb263}
+if python3 "$signer_root/tests/rehearse.py" "$app" --source-sha "$source_sha" --serial emulator-5554 --adb "$adb" --trials 5; then
   exit 0
 fi
 # Only this clean emulator and its synthetic test account may reach this branch.

@@ -32,8 +32,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/coordinator.py gate
-  sign:
+  device_check:
     needs: review
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rehearse.yml
+    with:
+      source_sha: ${{ fromJSON(needs.review.outputs.request).source }}
+  sign:
+    needs: [review, device_check]
     environment: android-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 25

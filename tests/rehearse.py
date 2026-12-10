@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -103,13 +104,17 @@ def check_device(a, checkout, signed, work, server_cert, server_key):
 def run():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("checkout", type=Path)
+    p.add_argument("--source-sha", default="f4e3872c73c259c6328f5ce3858255ae43afb263")
     p.add_argument("--serial")
     p.add_argument("--adb", default="adb")
     p.add_argument("--port", type=int, default=5037)
     p.add_argument("--trials", type=int, choices=range(1, 6), default=1)
     a = p.parse_args()
     checkout = a.checkout.resolve()
-    rev = "f4e3872c73c259c6328f5ce3858255ae43afb263"
+    rev = a.source_sha
+    mobile.require(
+        re.fullmatch(r"[a-f0-9]{40}", rev), "Expected a full application source SHA"
+    )
     assert (
         mobile.quiet("git", "-C", checkout, "rev-parse", "HEAD").decode().strip() == rev
     )

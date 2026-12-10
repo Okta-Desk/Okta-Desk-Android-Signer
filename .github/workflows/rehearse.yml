@@ -1,11 +1,20 @@
 name: Closed Android signing rehearsal
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   android15:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      OKTA_REHEARSAL_SOURCE_SHA: ${{ inputs.source_sha || 'f4e3872c73c259c6328f5ce3858255ae43afb263' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -13,7 +22,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: afinon999-rgb/Okta-Desk
-          ref: f4e3872c73c259c6328f5ce3858255ae43afb263
+          ref: ${{ env.OKTA_REHEARSAL_SOURCE_SHA }}
           path: application
           persist-credentials: false
       - name: Reuse checked Android dependencies
