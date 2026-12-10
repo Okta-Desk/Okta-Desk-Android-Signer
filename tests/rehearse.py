@@ -42,6 +42,16 @@ def check_device(a, checkout, signed, work, server_cert, server_key):
             ),
             "Unexpected existing package",
         )
+        from committed_upgrade import measure
+
+        for age in (0, 15):
+            comparison = measure(
+                adb, signed[0], signed[1], work, server_cert, server_key, age
+            )
+            print("OKTA_COMMITTED_RECORDS", json.dumps(comparison), flush=True)
+            after = comparison.get("readAfterInstall")
+            if after is not None and not all(after.values()):
+                failed.append(f"confirmed-before-install-{age}")
     for trial in range(1, a.trials + 1):
         receipts = work / f"receipts-{trial}.jsonl"
         with make_server(server_cert, server_key, receipts, 0) as fixture:
