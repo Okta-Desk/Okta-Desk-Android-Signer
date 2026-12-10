@@ -12,6 +12,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 from zipfile import ZipFile, ZipInfo, ZIP_STORED, ZIP_DEFLATED
 
 MAX_APK = 24 * 1024 * 1024
@@ -171,6 +174,50 @@ def normalize(source, destination, work):
     )
 
 
+def prepare_maven_cache(lock_file, cache):
+    """Use Google's public Maven Central mirror on cold caches. The application rechecks every pin."""
+    cache.mkdir(parents=True, exist_ok=True)
+    host = "maven-central.storage-download.googleapis.com"
+    for artifact in json.loads(lock_file.read_text()):
+        url = urlsplit(artifact["url"])
+        if url.scheme != "https" or url.netloc != "repo.maven.apache.org":
+            continue
+        pin = artifact["sha256"]
+        require(
+            re.fullmatch(r"[0-9a-f]{64}", pin)
+            and re.fullmatch(r"/maven2/[A-Za-z0-9._+/-]+", url.path)
+            and ".." not in url.path.split("/"),
+            "Unexpected Maven lock entry",
+        )
+        dest = cache / (pin + "-" + Path(url.path).name)
+        if dest.exists():
+            require(sha(dest) == pin, "Cached dependency differs from the lock file")
+            continue
+        try:
+            with urlopen("https://" + host + url.path, timeout=30) as response:
+                final = urlsplit(response.geturl())
+                require(
+                    final.scheme == "https" and final.netloc == host,
+                    "Unexpected Maven mirror redirect",
+                )
+                data = response.read(10 * 1024 * 1024 + 1)
+        except (URLError, TimeoutError):
+            # The normal application downloader can still use the locked canonical URL.
+            continue
+        require(
+            len(data) <= 10 * 1024 * 1024 and hashlib.sha256(data).hexdigest() == pin,
+            "Maven mirror digest mismatch",
+        )
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as staged:
+            tmp = Path(staged.name)
+            try:
+                staged.write(data)
+                staged.flush()
+                os.replace(tmp, dest)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+
 def build(checkout, revision, name, code, output, test_ca=None):
     version(name, code)
     require(re.fullmatch("[a-f0-9]{40}", revision), "Use a full source SHA")
@@ -211,7 +258,15 @@ def build(checkout, revision, name, code, output, test_ca=None):
         ]
         if test_ca:
             args += ["--test-ca", test_ca]
-        subprocess.run([*args, work / "raw.apk"], check=True)
+        cache = Path(
+            os.environ.get(
+                "DESK_ANDROID_MAVEN_CACHE",
+                Path.home() / ".cache/okta-desk-android/maven",
+            )
+        ).resolve()
+        prepare_maven_cache(source / "android/twa/libraries.lock.json", cache)
+        build_env = dict(os.environ, DESK_ANDROID_MAVEN_CACHE=str(cache))
+        subprocess.run([*args, work / "raw.apk"], check=True, env=build_env)
         normalize(work / "raw.apk", output, work)
 
 

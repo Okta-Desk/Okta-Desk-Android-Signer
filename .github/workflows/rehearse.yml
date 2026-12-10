@@ -16,6 +16,11 @@ jobs:
           ref: f4e3872c73c259c6328f5ce3858255ae43afb263
           path: application
           persist-credentials: false
+      - name: Reuse checked Android dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .sites-runtime/android-maven
+          key: okta-twa-maven-v1-${{ hashFiles('application/android/twa/libraries.lock.json') }}
       - name: Validate the request and transport gates
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Verify installation and local data on an empty Android 15 emulator
@@ -23,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          export DESK_ANDROID_MAVEN_CACHE="$GITHUB_WORKSPACE/.sites-runtime/android-maven"
           export ANDROID_BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
           mkdir -p "$ANDROID_AVD_HOME"
