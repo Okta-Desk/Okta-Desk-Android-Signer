@@ -1,0 +1,78 @@
+name: Sign reviewed Okta-Desk Mobile
+on:
+  push:
+    branches: [main]
+    paths: ['requests/*.json']
+  workflow_dispatch:
+    inputs:
+      request_pr:
+        description: Merged signing request PR number
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: mobile-production-signing
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.repository == 'Okta-Desk/Okta-Desk-Android-Signer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      deployments: read
+    outputs:
+      request: ${{ steps.gate.outputs.request }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/coordinator.py gate
+  sign:
+    needs: review
+    environment: android-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+      deployments: read
+    env:
+      REQUEST: ${{ needs.review.outputs.request }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Recheck approval context and fetch the independent build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/coordinator.py gate
+          python3 tools/coordinator.py fetch
+          python3 tools/coordinator.py gate
+      - name: Sign verified bytes and encrypt for the approved recipient
+        env:
+          OKTA_MOBILE_KEYSTORE_B64: ${{ secrets.OKTA_MOBILE_KEYSTORE_B64 }}
+          OKTA_MOBILE_KEYSTORE_PASSWORD: ${{ secrets.OKTA_MOBILE_KEYSTORE_PASSWORD }}
+          OKTA_MOBILE_CERT_SHA256: ${{ vars.OKTA_MOBILE_CERT_SHA256 }}
+        run: |
+          export ANDROID_BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          python3 tools/coordinator.py sign
+      - name: Deliver only ciphertext and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mobile-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/okta-private/delivery/signed.cms
+            ${{ runner.temp }}/okta-private/delivery/receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Remove temporary private material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/okta-private"

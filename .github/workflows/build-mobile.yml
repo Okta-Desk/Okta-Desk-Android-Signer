@@ -1,0 +1,48 @@
+name: Build unsigned Mobile on a separate runner
+run-name: unsigned-${{ inputs.nonce }}
+on:
+  workflow_dispatch:
+    inputs:
+      nonce: {required: true, type: string, description: One-run identifier}
+      source: {required: true, type: string, description: Full application commit}
+      version_name: {required: true, type: string, description: Mobile version name}
+      version_code: {required: true, type: string, description: Mobile version code}
+      recipient: {required: true, type: string, description: One-run public certificate (DER base64)}
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'Okta-Desk/Okta-Desk-Android-Signer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      NONCE: ${{ inputs.nonce }}
+      SOURCE: ${{ inputs.source }}
+      VERSION_NAME: ${{ inputs.version_name }}
+      VERSION_CODE: ${{ inputs.version_code }}
+      RECIPIENT: ${{ inputs.recipient }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Check immutable input ref
+        shell: bash
+        run: '[[ "$SOURCE" =~ ^[0-9a-f]{40}$ && "$NONCE" =~ ^[0-9a-f]{32}$ ]]'
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: afinon999-rgb/Okta-Desk
+          ref: ${{ inputs.source }}
+          path: application
+          persist-credentials: false
+      - name: Build exact source and encrypt candidate
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          export ANDROID_BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          python3 tools/coordinator.py worker
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-${{ inputs.nonce }}
+          path: ${{ runner.temp }}/okta-worker/unsigned.cms
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0

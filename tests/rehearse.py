@@ -1,0 +1,281 @@
+"""Exercise the complete private handoff using disposable keys and an optional empty emulator."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import mobile  # noqa: E402 -- local signer tools
+
+
+def run():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("checkout", type=Path)
+    p.add_argument("--serial")
+    p.add_argument("--adb", default="adb")
+    p.add_argument("--port", type=int, default=5037)
+    a = p.parse_args()
+    checkout = a.checkout.resolve()
+    rev = "f4e3872c73c259c6328f5ce3858255ae43afb263"
+    assert (
+        mobile.quiet("git", "-C", checkout, "rev-parse", "HEAD").decode().strip() == rev
+    )
+    sys.path.insert(0, str(checkout / "tests/android"))
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="okta-closed-mobile-") as tmp:
+        work = Path(tmp)
+        ca = work / "ca.pem"
+        ca_key = work / "ca.key"
+        server_cert = work / "localhost.crt"
+        server_key = work / "localhost.key"
+        csr = work / "localhost.csr"
+        mobile.quiet(
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            "/CN=Synthetic Root",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+            "-keyout",
+            ca_key,
+            "-out",
+            ca,
+            stderr=subprocess.DEVNULL,
+        )
+        mobile.quiet(
+            "openssl",
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            "/CN=localhost",
+            "-keyout",
+            server_key,
+            "-out",
+            csr,
+            stderr=subprocess.DEVNULL,
+        )
+        ext = work / "localhost.ext"
+        ext.write_text(
+            "subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
+        )
+        mobile.quiet(
+            "openssl",
+            "x509",
+            "-req",
+            "-in",
+            csr,
+            "-CA",
+            ca,
+            "-CAkey",
+            ca_key,
+            "-CAcreateserial",
+            "-days",
+            "2",
+            "-extfile",
+            ext,
+            "-out",
+            server_cert,
+            stderr=subprocess.DEVNULL,
+        )
+        password = secrets.token_urlsafe(27).encode()
+        (work / "p").write_bytes(password)
+        store = work / "temporary.p12"
+        alias = "okta-desk-mobile"
+        mobile.quiet(
+            "keytool",
+            "-genkeypair",
+            "-alias",
+            alias,
+            "-keystore",
+            store,
+            "-storetype",
+            "PKCS12",
+            "-keyalg",
+            "RSA",
+            "-keysize",
+            "3072",
+            "-validity",
+            "5",
+            "-dname",
+            "CN=Isolated APK Rehearsal",
+            "-storepass:file",
+            work / "p",
+            "-noprompt",
+            stderr=subprocess.DEVNULL,
+        )
+        pin = hashlib.sha256(
+            mobile.quiet(
+                "keytool",
+                "-exportcert",
+                "-alias",
+                alias,
+                "-keystore",
+                store,
+                "-storepass:file",
+                work / "p",
+            )
+        ).hexdigest()
+        inbox = work / "inbox"
+        inbox.mkdir()
+        public = mobile.new_recipient(inbox)
+        mobile.public_cert(public, work / "inbox.pem")
+        signed = []
+        cases = []
+        for code, name in ((12, "2.0.0"), (13, "2.0.1")):
+            op = work / str(code)
+            op.mkdir()
+            unsigned = op / "unsigned.apk"
+            mobile.build(checkout, rev, name, code, unsigned, ca)
+            if code == 12:
+                mobile.build(checkout, rev, name, code, work / "independent.apk", ca)
+                mobile.require(
+                    mobile.sha(unsigned) == mobile.sha(work / "independent.apk"),
+                    "Independent build did not reproduce the APK",
+                )
+            req = {
+                "source": rev,
+                "versionName": name,
+                "versionCode": code,
+                "unsignedSha256": mobile.sha(unsigned),
+                "recipient": mobile.new_recipient(op),
+            }
+            (op / "request.json").write_text(json.dumps(req))
+            enc = op / "input.cms"
+            mobile.encrypt(unsigned, enc, work / "inbox.pem")
+            received = op / "received.apk"
+            mobile.decrypt(
+                enc, received, inbox / "delivery.key", inbox / "delivery.pem"
+            )
+            assert mobile.sha(received) == req["unsignedSha256"]
+            for label, bad, cert, test in [
+                ("digest", dict(req, unsignedSha256="0" * 64), pin, True),
+                ("certificate", req, "0" * 64, True),
+                ("version", dict(req, versionCode=code + 10), pin, True),
+                ("staff/test", req, pin, False),
+            ]:
+                out = op / ("denied-" + label.replace("/", "-"))
+                try:
+                    mobile.sign_and_wrap(
+                        bad, received, out, store.read_bytes(), password, cert, test
+                    )
+                except ValueError as exc:
+                    expected = {
+                        "digest": "Unsigned APK differs",
+                        "certificate": "Keystore certificate differs",
+                        "version": "Wrong package or version",
+                        "staff/test": "Test and staff APKs",
+                    }
+                    if not str(exc).startswith(expected[label]):
+                        raise
+                else:
+                    raise AssertionError("Accepted " + label)
+                assert not out.exists()
+                cases.append(label)
+            out = op / "delivery"
+            mobile.sign_and_wrap(
+                req, received, out, store.read_bytes(), password, pin, True
+            )
+            assert {f.name for f in out.iterdir()} == {"signed.cms", "receipt.json"}
+            with open(os.devnull, "wb") as null:
+                try:
+                    subprocess.run(
+                        [
+                            "openssl",
+                            "cms",
+                            "-decrypt",
+                            "-binary",
+                            "-inform",
+                            "DER",
+                            "-recip",
+                            inbox / "delivery.pem",
+                            "-inkey",
+                            inbox / "delivery.key",
+                            "-in",
+                            out / "signed.cms",
+                        ],
+                        check=True,
+                        stdout=null,
+                        stderr=null,
+                    )
+                except subprocess.CalledProcessError:
+                    cases.append("wrong recipient")
+                else:
+                    raise AssertionError("Wrong recipient decrypted signed output")
+            mobile.quiet(
+                sys.executable,
+                ROOT / "tools/mobile.py",
+                "open",
+                op,
+                out,
+                "--cert-sha256",
+                pin,
+            )
+            signed.append(op / "signed.apk")
+        report = {
+            "synthetic": True,
+            "versions": [12, 13],
+            "reproducible": True,
+            "apkCertificate": pin,
+            "privateRoundTrips": 2,
+            "negativeCases": cases,
+        }
+        if a.serial:
+            from mobile_fixture import make_server
+
+            receipts = work / "receipts.jsonl"
+            with make_server(server_cert, server_key, receipts, 0) as fixture:
+                thread = threading.Thread(target=fixture.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    response = mobile.quiet(
+                        sys.executable,
+                        checkout / "tests/android/mobile_upgrade.py",
+                        "--adb",
+                        a.adb,
+                        "--port",
+                        str(a.port),
+                        "--serial",
+                        a.serial,
+                        "--webview-timeout",
+                        "210",
+                        "--fixture-port",
+                        str(fixture.server_port),
+                        "--official",
+                        checkout / "android/artifacts/Okta-Desk-1.8.0.apk",
+                        "--first",
+                        signed[0],
+                        "--next",
+                        signed[1],
+                        "--receipts",
+                        receipts,
+                    )
+                    report["device"] = json.loads(response)
+                finally:
+                    fixture.shutdown()
+                    thread.join()
+        print(
+            "OKTA_CLOSED_REHEARSAL", json.dumps(report, ensure_ascii=True), flush=True
+        )
+
+
+if __name__ == "__main__":
+    run()

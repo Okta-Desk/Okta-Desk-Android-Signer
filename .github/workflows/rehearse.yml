@@ -1,0 +1,45 @@
+name: Closed Android signing rehearsal
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  android15:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: afinon999-rgb/Okta-Desk
+          ref: f4e3872c73c259c6328f5ce3858255ae43afb263
+          path: application
+          persist-credentials: false
+      - name: Validate the request and transport gates
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Verify installation and local data on an empty Android 15 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          export ANDROID_BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name OktaClean --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd OktaClean -port 5554 -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          adb="$ANDROID_HOME/platform-tools/adb"
+          timeout 300 "$adb" -s emulator-5554 wait-for-device
+          for i in {1..120}; do
+            if [[ $("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          if "$adb" -s emulator-5554 shell pm list packages | tr -d '\r' | grep -Fxq 'package:com.android.chrome'; then
+            "$adb" -s emulator-5554 shell pm disable-user --user 0 com.android.chrome
+          fi
+          python3 tests/rehearse.py application --serial emulator-5554 --adb "$adb"
