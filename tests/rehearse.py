@@ -51,7 +51,7 @@ def check_device(a, checkout, signed, work, server_cert, server_key):
             )
             print("OKTA_COMMITTED_RECORDS", json.dumps(comparison), flush=True)
             after = comparison.get("readAfterInstall")
-            if after is not None and not all(after.values()):
+            if after is None or not all(after.values()):
                 failed.append(f"confirmed-before-install-{age}")
     for trial in range(1, a.trials + 1):
         receipts = work / f"receipts-{trial}.jsonl"
@@ -104,7 +104,7 @@ def check_device(a, checkout, signed, work, server_cert, server_key):
 def run():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("checkout", type=Path)
-    p.add_argument("--source-sha", default="f4e3872c73c259c6328f5ce3858255ae43afb263")
+    p.add_argument("--source-sha", default="feccb1b796402b04bc3851fdcb2e33192f9178e6")
     p.add_argument("--serial")
     p.add_argument("--adb", default="adb")
     p.add_argument("--port", type=int, default=5037)

@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      OKTA_REHEARSAL_SOURCE_SHA: ${{ inputs.source_sha || 'f4e3872c73c259c6328f5ce3858255ae43afb263' }}
+      OKTA_REHEARSAL_SOURCE_SHA: ${{ inputs.source_sha || 'feccb1b796402b04bc3851fdcb2e33192f9178e6' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
