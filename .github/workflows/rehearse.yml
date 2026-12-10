@@ -1,0 +1,37 @@
+name: Closed Android signing rehearsal
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  android15:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OKTA_REHEARSAL_SOURCE_SHA: ${{ inputs.source_sha || 'feccb1b796402b04bc3851fdcb2e33192f9178e6' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: afinon999-rgb/Okta-Desk
+          ref: ${{ env.OKTA_REHEARSAL_SOURCE_SHA }}
+          path: application
+          persist-credentials: false
+      - name: Reuse checked Android dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .sites-runtime/android-maven
+          key: okta-twa-maven-v1-${{ hashFiles('application/android/twa/libraries.lock.json') }}
+      - name: Validate the request and transport gates
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Verify installation and local data on an empty Android 15 emulator
+        shell: bash
+        run: bash tests/android15.sh application
