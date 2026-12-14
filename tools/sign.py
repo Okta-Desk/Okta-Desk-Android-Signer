@@ -16,6 +16,44 @@ from zipfile import ZipFile
 PACKAGE = "ru.oktabrew.desk.mobile"
 ALIAS = "okta-desk-mobile"
 PERMISSIONS = {"android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO"}
+FIREBASE_PERMISSIONS = {"android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK",
+                        "com.google.android.c2dm.permission.RECEIVE"}
+
+
+def manifest_values(tree, attribute):
+    return re.findall(rf"^\s*A: [^\n]*:{attribute}\([^)]*\)=([^\n]+)", tree, re.M)
+
+
+def check_notification_components(tree):
+    expected = {
+        ("activity", ".DeskActivity"): ("true", ""),
+        ("activity", ".DeskPermissionSettings"): ("true", ""),
+        ("activity", ".DeskPushActivity"): ("true", ""),
+        ("activity", ".DeskWebActivity"): ("false", ""),
+        ("activity", "com.google.androidbrowserhelper.trusted.FocusActivity"): ("false", ""),
+        ("activity", "com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity"): ("false", ""),
+        ("provider", ".CameraFiles"): ("false", ""),
+        ("service", ".DeskNotifications"): ("true", ""),
+        ("service", ".DeskPushService"): ("false", ""),
+        ("service", "com.google.firebase.components.ComponentDiscoveryService"): ("false", ""),
+        ("receiver", "com.google.firebase.iid.FirebaseInstanceIdReceiver"): ("true", "com.google.android.c2dm.permission.SEND"),
+        ("service", "com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"):
+            ("false", "android.permission.BIND_JOB_SERVICE"),
+        ("receiver", "com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"):
+            ("false", ""),
+        ("service", "com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"): ("false", ""),
+    }
+    components = re.findall(r"^\s*E: (activity|activity-alias|receiver|service|provider) .*\n((?:\s*A: [^\n]+\n)*)", tree, re.M)
+    reviewed = {}
+    for kind, attrs in components:
+        name = re.search(r':name\([^)]*\)="([^"]+)"', attrs)
+        exported = re.search(r':exported\([^)]*\)=(true|false)', attrs)
+        permission = re.search(r':permission\([^)]*\)="([^"]+)"', attrs)
+        require(name and exported and (kind, name[1]) not in reviewed, "Unreviewed Android component")
+        reviewed[(kind, name[1])] = (exported[1], permission[1] if permission else "")
+    require(reviewed == expected, "Unreviewed Android component or Firebase receiver permission")
+    require(manifest_values(tree, "allowBackup") == ["false"] and manifest_values(tree, "usesCleartextTraffic") == ["false"],
+            "Native push credentials require protected storage and HTTPS")
 
 
 def require(condition, message):
@@ -91,12 +129,16 @@ def main():
         package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
         require(package and package.groups() == (PACKAGE, str(args.version_code), args.version_name), "Wrong package or version")
         permissions = re.findall(r"^uses-(?:implied-)?permission(?:-sdk-\d+)?: name='([^']+)'", badging, re.M)
-        require(set(permissions) == PERMISSIONS and len(permissions) == 3 and
-                len(re.findall(r"^\s*E: uses-permission(?:-sdk-\w+)? ", tree, re.M)) == 3, "Unexpected permissions")
-        require("android:debuggable(" not in tree and "android:sharedUserId(" not in tree, "Unexpected Android identity or debug flag")
-        test = re.findall(r"android:testOnly\([^)]*\)=(\S+)", tree)
+        expected = PERMISSIONS | (FIREBASE_PERMISSIONS if args.version_code >= 14 else set())
+        require(set(permissions) == expected and len(permissions) == len(expected) and
+                len(re.findall(r"^\s*E: uses-permission(?:-sdk-\w+)? ", tree, re.M)) == len(expected), "Unexpected permissions")
+        if args.version_code >= 14:
+            check_notification_components(tree)
+        require(not any(manifest_values(tree, flag) for flag in ("debuggable", "sharedUserId")),
+                "Unexpected Android identity or debug flag")
+        test = manifest_values(tree, "testOnly")
         require(test == (["true"] if args.rehearsal else []), "Test and staff APKs must use the corresponding signing mode")
-        require(("android:networkSecurityConfig(" in tree) == args.rehearsal, "Unexpected network trust configuration")
+        require(len(manifest_values(tree, "networkSecurityConfig")) == int(args.rehearsal), "Unexpected network trust configuration")
         run(align, "-c", "-p", "4", snapshot)
         with ZipFile(snapshot) as apk:
             require(len(set(apk.namelist())) == len(apk.namelist()) and

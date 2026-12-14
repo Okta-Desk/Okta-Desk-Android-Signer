@@ -19,7 +19,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_STORED, ZIP_DEFLATED
 
 MAX_APK = 24 * 1024 * 1024
 SIGN = Path(__file__).with_name("sign.py")
-PINNED_SIGN_TOOL = "5c564b283409f506496f22e609b64bbf6e1ef209153050c0d0ba54dc71c98669"
+PINNED_SIGN_TOOL = "c0c8d22d84706eee123b4a64e064539291f0c28256a16acbbbb61e978b56faf2"
 
 
 def require(value, message):
@@ -265,6 +265,8 @@ def build(checkout, revision, name, code, output, test_ca=None):
             )
         ).resolve()
         prepare_maven_cache(source / "android/twa/libraries.lock.json", cache)
+        if code >= 14:
+            prepare_maven_cache(source / "android/mobile/push/libraries.lock.json", cache)
         build_env = dict(os.environ, DESK_ANDROID_MAVEN_CACHE=str(cache))
         subprocess.run([*args, work / "raw.apk"], check=True, env=build_env)
         normalize(work / "raw.apk", output, work)

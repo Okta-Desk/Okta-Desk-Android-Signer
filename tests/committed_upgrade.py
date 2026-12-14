@@ -9,7 +9,7 @@ import time
 PACKAGE = "ru.oktabrew.desk.mobile"
 
 
-def measure(adb, first, next_apk, work, cert, key, age):
+def measure(adb, first, next_apk, work, cert, key, age, next_code):
     from mobile_fixture import Fixture, PAGE, make_server
 
     # Start with exactly the same synthetic schema and WebView page as the rapid test.
@@ -72,7 +72,7 @@ def measure(adb, first, next_apk, work, cert, key, age):
             report["coldReadBeforeInstall"] = open_and_read(12)
             if all(report["coldReadBeforeInstall"].values()):
                 call("install", "-r", "-t", str(next_apk))
-                report["readAfterInstall"] = open_and_read(13)
+                report["readAfterInstall"] = open_and_read(next_code)
             else:
                 report["installHeld"] = True
         finally:
