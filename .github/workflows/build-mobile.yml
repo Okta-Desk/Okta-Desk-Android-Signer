@@ -38,7 +38,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .sites-runtime/android-maven
-          key: okta-twa-maven-v1-${{ hashFiles('application/android/twa/libraries.lock.json') }}
+          key: okta-twa-maven-v1-${{ hashFiles('application/android/twa/libraries.lock.json', 'application/android/mobile/push/libraries.lock.json') }}
       - name: Build exact source and encrypt candidate
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"

@@ -39,6 +39,8 @@ jobs:
     uses: ./.github/workflows/rehearse.yml
     with:
       source_sha: ${{ fromJSON(needs.review.outputs.request).source }}
+      version_name: ${{ fromJSON(needs.review.outputs.request).versionName }}
+      version_code: ${{ fromJSON(needs.review.outputs.request).versionCode }}
   sign:
     needs: [review, device_check]
     environment: android-signing

@@ -47,7 +47,7 @@ def check_device(a, checkout, signed, work, server_cert, server_key):
 
         for age in (0, 15):
             comparison = measure(
-                adb, signed[0], signed[1], work, server_cert, server_key, age
+                adb, signed[0], signed[1], work, server_cert, server_key, age, a.version_code
             )
             print("OKTA_COMMITTED_RECORDS", json.dumps(comparison), flush=True)
             after = comparison.get("readAfterInstall")
@@ -80,6 +80,7 @@ def check_device(a, checkout, signed, work, server_cert, server_key):
                     signed[1],
                     "--receipts",
                     receipts,
+                    *(["--next-code", str(a.version_code)] if a.version_code != 13 else []),
                 )
                 runs.append(json.loads(response))
             except subprocess.CalledProcessError:
@@ -105,11 +106,14 @@ def run():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("checkout", type=Path)
     p.add_argument("--source-sha", default="feccb1b796402b04bc3851fdcb2e33192f9178e6")
+    p.add_argument("--version-name", default="2.0.1")
+    p.add_argument("--version-code", type=int, choices=(13, 14), default=13)
     p.add_argument("--serial")
     p.add_argument("--adb", default="adb")
     p.add_argument("--port", type=int, default=5037)
     p.add_argument("--trials", type=int, choices=range(1, 6), default=1)
     a = p.parse_args()
+    mobile.version(a.version_name, a.version_code)
     checkout = a.checkout.resolve()
     rev = a.source_sha
     mobile.require(
@@ -230,7 +234,7 @@ def run():
         mobile.public_cert(public, work / "inbox.pem")
         signed = []
         cases = []
-        for code, name in ((12, "2.0.0"), (13, "2.0.1")):
+        for code, name in ((12, "2.0.0"), (a.version_code, a.version_name)):
             op = work / str(code)
             op.mkdir()
             unsigned = op / "unsigned.apk"
@@ -322,7 +326,7 @@ def run():
             signed.append(op / "signed.apk")
         report = {
             "synthetic": True,
-            "versions": [12, 13],
+            "versions": [12, a.version_code],
             "reproducible": True,
             "apkCertificate": pin,
             "privateRoundTrips": 2,
