@@ -24,7 +24,7 @@ def manifest_values(tree, attribute):
     return re.findall(rf"^\s*A: [^\n]*:{attribute}\([^)]*\)=([^\n]+)", tree, re.M)
 
 
-def check_notification_components(tree):
+def check_notification_components(tree, installer=False):
     expected = {
         ("activity", ".DeskActivity"): ("true", ""),
         ("activity", ".DeskPermissionSettings"): ("true", ""),
@@ -43,6 +43,14 @@ def check_notification_components(tree):
             ("false", ""),
         ("service", "com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"): ("false", ""),
     }
+    if installer:
+        expected.update({("activity", ".MobileUpdateActivity"):("true", ""),
+                         ("activity", ".MobileInstallerActivity"):("false", ""),
+                         ("provider", ".MobileUpdateFiles"):("false", "")})
+        blocks = re.findall(r'E: provider [^\n]*\n((?:\s*A: [^\n]+\n)*)', tree)
+        updates = [block for block in blocks if '".MobileUpdateFiles"' in block]
+        require(len(updates)==1 and [value.split(" (Raw:",1)[0] for value in manifest_values(updates[0], "authorities")]==['"'+PACKAGE+'.update"']
+                and manifest_values(updates[0], "grantUriPermissions")==["true"], "Unreviewed update file grant")
     components = re.findall(r"^\s*E: (activity|activity-alias|receiver|service|provider) .*\n((?:\s*A: [^\n]+\n)*)", tree, re.M)
     reviewed = {}
     for kind, attrs in components:
@@ -129,11 +137,11 @@ def main():
         package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
         require(package and package.groups() == (PACKAGE, str(args.version_code), args.version_name), "Wrong package or version")
         permissions = re.findall(r"^uses-(?:implied-)?permission(?:-sdk-\d+)?: name='([^']+)'", badging, re.M)
-        expected = PERMISSIONS | (FIREBASE_PERMISSIONS if args.version_code >= 14 else set())
+        expected = PERMISSIONS | (FIREBASE_PERMISSIONS if args.version_code >= 14 else set()) | ({"android.permission.REQUEST_INSTALL_PACKAGES"} if args.version_code >= 15 else set())
         require(set(permissions) == expected and len(permissions) == len(expected) and
                 len(re.findall(r"^\s*E: uses-permission(?:-sdk-\w+)? ", tree, re.M)) == len(expected), "Unexpected permissions")
         if args.version_code >= 14:
-            check_notification_components(tree)
+            check_notification_components(tree, args.version_code >= 15)
         require(not any(manifest_values(tree, flag) for flag in ("debuggable", "sharedUserId")),
                 "Unexpected Android identity or debug flag")
         test = manifest_values(tree, "testOnly")

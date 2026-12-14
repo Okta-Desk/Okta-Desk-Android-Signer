@@ -107,7 +107,7 @@ def run():
     p.add_argument("checkout", type=Path)
     p.add_argument("--source-sha", default="feccb1b796402b04bc3851fdcb2e33192f9178e6")
     p.add_argument("--version-name", default="2.0.1")
-    p.add_argument("--version-code", type=int, choices=(13, 14), default=13)
+    p.add_argument("--version-code", type=int, choices=(13, 14, 15), default=13)
     p.add_argument("--serial")
     p.add_argument("--adb", default="adb")
     p.add_argument("--port", type=int, default=5037)
