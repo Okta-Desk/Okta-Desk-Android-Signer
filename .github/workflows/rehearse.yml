@@ -2,6 +2,17 @@ name: Closed Android signing rehearsal
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full application commit
+        type: string
+      version_name:
+        description: Mobile version name
+        type: string
+      version_code:
+        description: Mobile version code
+        type: choice
+        options: ['13', '14']
   workflow_call:
     inputs:
       source_sha:
