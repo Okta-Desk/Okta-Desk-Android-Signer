@@ -19,7 +19,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_STORED, ZIP_DEFLATED
 
 MAX_APK = 24 * 1024 * 1024
 SIGN = Path(__file__).with_name("sign.py")
-PINNED_SIGN_TOOL = "29b683170d34f91ae67e9d152ea7b726e61f999504bc2da3d4f44854f051b947"
+PINNED_SIGN_TOOL = "b468f7f22365846fb7187e9e6b5d56429fded6b560fa6a748a5f2190de57bd14"
 
 
 def require(value, message):
