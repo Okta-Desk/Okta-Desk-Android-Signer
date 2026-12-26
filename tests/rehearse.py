@@ -17,9 +17,29 @@ sys.path.insert(0, str(ROOT / "tools"))
 import mobile  # noqa: E402 -- local signer tools
 
 
+READ_RECOVERY_SHA256 = "6d299168e7e8ee76f7968bf5db88bc697ecec763113c7888519defee586aea87"
+
+
+def register_mobile21_fixture_module(fixture, version_code, source_sha):
+    """Serve the pinned application's missing module only for this closed rehearsal."""
+    if (version_code, source_sha) != (
+        21, "130443e8676251df2efd7fda16ada1bc4d2b463b"
+    ):
+        return False
+    module = fixture.CLIENT / "read-recovery.js"
+    mobile.require(
+        hashlib.sha256(module.read_bytes()).hexdigest() == READ_RECOVERY_SHA256,
+        "Pinned read-recovery.js differs",
+    )
+    fixture.MODULES["/read-recovery.js"] = module
+    return True
+
+
 def check_device(a, checkout, signed, work, server_cert, server_key):
+    import mobile_fixture
     from mobile_fixture import make_server
 
+    register_mobile21_fixture_module(mobile_fixture, a.version_code, a.source_sha)
     runs = []
     failed = []
     adb = [a.adb, "-P", str(a.port), "-s", a.serial]
