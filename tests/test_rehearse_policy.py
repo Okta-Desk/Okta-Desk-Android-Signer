@@ -18,7 +18,7 @@ class RehearsalPolicy(unittest.TestCase):
     def test_allowed_codes_stop_before_any_rehearsal_action(self):
         class Parsed(Exception):
             pass
-        for code in range(13, 22):
+        for code in range(13, 23):
             with self.subTest(code=code), patch.object(
                 sys, "argv", ["rehearse.py", "unused-checkout", "--version-name", "2.0.9", "--version-code", str(code)]
             ), patch.object(mobile, "version", side_effect=Parsed) as version, patch.object(mobile, "quiet") as quiet:
@@ -27,8 +27,8 @@ class RehearsalPolicy(unittest.TestCase):
                 version.assert_called_once_with("2.0.9", code)
                 quiet.assert_not_called()
 
-    def test_code_22_rejected_before_actions(self):
-        with patch.object(sys, "argv", ["rehearse.py", "unused-checkout", "--version-code", "22"]), \
+    def test_code_23_rejected_before_actions(self):
+        with patch.object(sys, "argv", ["rehearse.py", "unused-checkout", "--version-code", "23"]), \
              patch.object(mobile, "version") as version, patch.object(mobile, "quiet") as quiet, \
              contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as result:
@@ -40,7 +40,7 @@ class RehearsalPolicy(unittest.TestCase):
     def test_workflow_choices_match_cli_and_preserve_default(self):
         workflow = (ROOT / ".github/workflows/rehearse.yml").read_text()
         choices = ast.literal_eval(re.search(r"options: (\[[^\n]+\])", workflow)[1])
-        self.assertEqual(choices, [str(code) for code in range(13, 22)])
+        self.assertEqual(choices, [str(code) for code in range(13, 23)])
         self.assertIn("OKTA_REHEARSAL_VERSION_CODE: ${{ inputs.version_code || 13 }}", workflow)
         with patch.object(sys, "argv", ["rehearse.py", "unused-checkout"]), \
              patch.object(mobile, "version", side_effect=RuntimeError("parsed")) as version:
